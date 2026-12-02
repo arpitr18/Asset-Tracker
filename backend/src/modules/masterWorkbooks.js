@@ -266,10 +266,10 @@ export async function saveExtra(tx, kind, r) {
       .map(([from, to]) => {
         const value = r[from] || null;
         if (!value || !["Visidate", "PMdate"].includes(from)) return [to, value];
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime()))
-          throw Object.assign(new Error(`${from} must be a valid Excel date or YYYY-MM-DD.`), { status: 422 });
-        return [to, date];
+        const iso = value.replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, "$3-$2-$1");
+        if (!validDate(iso))
+          throw Object.assign(new Error(`${from} must be a valid Excel date, YYYY-MM-DD, or DD/MM/YYYY.`), { status: 422 });
+        return [to, new Date(iso)];
       }),
   );
   if (r.RecordType) values.recordType = r.RecordType;
