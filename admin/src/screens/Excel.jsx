@@ -20,7 +20,18 @@ export function WorkbookActions({kind,onApplied}){
     try{
       const result=await excel.upload(kind,action,file);
       if(action==='preview'){setPreview(result);setErrorPage(1);}
-      else{setPreview(null);setFile(null);setSuccess(result.count+' rows imported.');onApplied?.();}
+      else {
+        setPreview(null);
+        setFile(null);
+        const { skippedRows, skippedOutletLinks, ignoredDates } = result.warnings ?? {};
+        const notes = [
+          skippedRows && `${skippedRows} rows without an asset code skipped.`,
+          skippedOutletLinks && `${skippedOutletLinks} outlet links skipped.`,
+          ignoredDates && `${ignoredDates} unreadable dates ignored.`,
+        ].filter(Boolean);
+        setSuccess([`${result.count} rows imported.`, ...notes].join(' '));
+        onApplied?.();
+      }
     }catch(failure){setError(failure.message);}finally{setBusy(false);}
   }
   return <Panel title={labels[kind]+' Excel'} icon="imports" action={<div className="actions">

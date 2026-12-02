@@ -258,18 +258,21 @@ export async function saveExtra(tx, kind, r) {
     Visidate: "visiDate",
     PMdate: "pmDate",
   };
-  if (!r.AssetCode)
-    throw Object.assign(new Error("AssetCode is required."), { status: 422 });
+  // Sample imports skip rows without a usable asset identifier.
+  if (!r.AssetCode) return { skipped: true };
+  let ignoredDates = 0;
   const values = Object.fromEntries(
     Object.entries(mapping)
       .filter(([from]) => from in r)
-      .map(([from, to]) => {
+      .flatMap(([from, to]) => {
         const value = r[from] || null;
-        if (!value || !["Visidate", "PMdate"].includes(from)) return [to, value];
+        if (!value || !["Visidate", "PMdate"].includes(from)) return [[to, value]];
         const iso = value.replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, "$3-$2-$1");
-        if (!validDate(iso))
-          throw Object.assign(new Error(`${from} must be a valid Excel date, YYYY-MM-DD, or DD/MM/YYYY.`), { status: 422 });
-        return [to, new Date(iso)];
+        if (!validDate(iso)) {
+          ignoredDates++;
+          return [];
+        }
+        return [[to, new Date(iso)]];
       }),
   );
   if (r.RecordType) values.recordType = r.RecordType;
@@ -289,28 +292,23 @@ export async function saveExtra(tx, kind, r) {
       select: { outletUid: true },
     });
     if (active.some((row) => row.outletUid !== r.OutletUID))
-      throw Object.assign(
-        new Error(
-          "Asset " + r.AssetCode + " is already assigned to another outlet.",
-        ),
-        { status: 409 },
-      );
+      return { ignoredDates, skippedLink: true };
     if (!active.length) {
-      try {
-        await tx.assetAssignment.create({
-          data: {
-            assetCode: r.AssetCode,
-            outletUid: r.OutletUID,
-            assignedAt: new Date(),
-          },
-        });
-      } catch (error) {
-        if (error.code === "P2003")
-          throw Object.assign(new Error("OutletUID was not found. Import Store Master first or leave OutletUID blank."), { status: 422 });
-        throw error;
-      }
+      const outlet = await tx.outlet.findUnique({
+        where: { outletUid: r.OutletUID },
+        select: { outletUid: true },
+      });
+      if (!outlet) return { ignoredDates, skippedLink: true };
+      await tx.assetAssignment.create({
+        data: {
+          assetCode: r.AssetCode,
+          outletUid: outlet.outletUid,
+          assignedAt: new Date(),
+        },
+      });
     }
   }
+  return { ignoredDates };
 }
 export function exportExtra(kind, pagination) {
   if (kind === "assets")

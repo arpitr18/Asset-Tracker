@@ -441,6 +441,8 @@ export function registerExcel(router, wrap, audit) {
         }
       }
       const id = randomUUID();
+      const warnings = { skippedRows: 0, skippedOutletLinks: 0, ignoredDates: 0 };
+      let count = rows.length;
       await db.$transaction(
         async (tx) => {
           const territories = new Map();
@@ -452,11 +454,17 @@ export function registerExcel(router, wrap, audit) {
               else if (kind === "store-sales") await saveStoreSales(tx, data);
               else {
                 try {
-                  await saveExtra(tx, kind, data);
+                  const result = await saveExtra(tx, kind, data);
+                  if (kind === "assets") {
+                    if (result.skipped) {
+                      warnings.skippedRows++;
+                      count--;
+                    }
+                    if (result.skippedLink) warnings.skippedOutletLinks++;
+                    warnings.ignoredDates += result.ignoredDates ?? 0;
+                  }
                 } catch (error) {
                   if (kind === "assets") {
-                    if (error.status === 409 || error.status === 422)
-                      throw problem(`Excel row ${line}: ${error.message}`, error.status);
                     req.log.error({ excelRow: line, code: error.code, type: error.name }, "Asset import row failed");
                   }
                   throw error;
@@ -464,19 +472,19 @@ export function registerExcel(router, wrap, audit) {
               }
             }
           await tx.$executeRaw`INSERT INTO "AdminImport"(id,kind,filename,"rowCount","employeeId")
-        VALUES(${id}::uuid,${kind},${req.file.originalname.slice(0, 255)},${rows.length},${req.employee.id}::uuid)`;
+        VALUES(${id}::uuid,${kind},${req.file.originalname.slice(0, 255)},${count},${req.employee.id}::uuid)`;
           await audit(
             tx,
             req,
             "Excel import applied",
             kind === "users" ? "Employee" : kind,
             id,
-            rows.length + " rows",
+            count + " rows",
           );
         },
         { timeout: 60000 },
       );
-      res.json({ id, count: rows.length });
+      res.json({ id, count, ...(kind === "assets" && { warnings }) });
     }),
   );
 }
