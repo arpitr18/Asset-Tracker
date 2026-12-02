@@ -447,10 +447,21 @@ export function registerExcel(router, wrap, audit) {
           if (kind === "users")
             await tx.employee.createMany({ data: newUsers });
           else
-            for (const { data } of rows) {
+            for (const { data, line } of rows) {
               if (kind === "stores") await saveStore(tx, data, territories);
               else if (kind === "store-sales") await saveStoreSales(tx, data);
-              else await saveExtra(tx, kind, data);
+              else {
+                try {
+                  await saveExtra(tx, kind, data);
+                } catch (error) {
+                  if (kind === "assets") {
+                    if (error.status === 409 || error.status === 422)
+                      throw problem(`Excel row ${line}: ${error.message}`, error.status);
+                    req.log.error({ excelRow: line, code: error.code, type: error.name }, "Asset import row failed");
+                  }
+                  throw error;
+                }
+              }
             }
           await tx.$executeRaw`INSERT INTO "AdminImport"(id,kind,filename,"rowCount","employeeId")
         VALUES(${id}::uuid,${kind},${req.file.originalname.slice(0, 255)},${rows.length},${req.employee.id}::uuid)`;

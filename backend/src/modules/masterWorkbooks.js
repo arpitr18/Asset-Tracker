@@ -258,17 +258,19 @@ export async function saveExtra(tx, kind, r) {
     Visidate: "visiDate",
     PMdate: "pmDate",
   };
+  if (!r.AssetCode)
+    throw Object.assign(new Error("AssetCode is required."), { status: 422 });
   const values = Object.fromEntries(
     Object.entries(mapping)
       .filter(([from]) => from in r)
-      .map(([from, to]) => [
-        to,
-        r[from]
-          ? ["Visidate", "PMdate"].includes(from)
-            ? new Date(r[from])
-            : r[from]
-          : null,
-      ]),
+      .map(([from, to]) => {
+        const value = r[from] || null;
+        if (!value || !["Visidate", "PMdate"].includes(from)) return [to, value];
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime()))
+          throw Object.assign(new Error(`${from} must be a valid Excel date or YYYY-MM-DD.`), { status: 422 });
+        return [to, date];
+      }),
   );
   if (r.RecordType) values.recordType = r.RecordType;
   await tx.coolerAsset.upsert({
@@ -293,14 +295,21 @@ export async function saveExtra(tx, kind, r) {
         ),
         { status: 409 },
       );
-    if (!active.length)
-      await tx.assetAssignment.create({
-        data: {
-          assetCode: r.AssetCode,
-          outletUid: r.OutletUID,
-          assignedAt: new Date(),
-        },
-      });
+    if (!active.length) {
+      try {
+        await tx.assetAssignment.create({
+          data: {
+            assetCode: r.AssetCode,
+            outletUid: r.OutletUID,
+            assignedAt: new Date(),
+          },
+        });
+      } catch (error) {
+        if (error.code === "P2003")
+          throw Object.assign(new Error("OutletUID was not found. Import Store Master first or leave OutletUID blank."), { status: 422 });
+        throw error;
+      }
+    }
   }
 }
 export function exportExtra(kind, pagination) {
