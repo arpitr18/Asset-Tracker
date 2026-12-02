@@ -89,8 +89,13 @@ function read(file, kind) {
     kind === "stores" || kind === "store-sales"
       ? storeHeader(normalized)
       : normalized;
-  if (!header.length || new Set(header).size !== header.length)
-    throw problem("Missing or duplicate column headers.");
+  const columnIndexes = new Map();
+  const supported = new Set(columns[kind]);
+  header.forEach((key, index) => {
+    if (!supported.has(key)) return;
+    if (!columnIndexes.has(key)) columnIndexes.set(key, []);
+    columnIndexes.get(key).push(index);
+  });
   const mandatory =
     kind === "users"
       ? ["Name", "Email", "Role"]
@@ -103,38 +108,37 @@ function read(file, kind) {
             : keys[kind]
               ? [keys[kind]]
               : ["ID", "Question", "Type"];
-  if (mandatory.some((key) => !header.includes(key)))
+  const missing = mandatory.filter((key) => !columnIndexes.has(key));
+  if (missing.length)
     throw problem(
-      "Use the matching template. Required columns: " + mandatory.join(", "),
+      "Missing required columns: " + missing.join(", "),
     );
   const origin = XLSX.utils.decode_range(sheet["!ref"]).s;
-  const mapped = columns[kind]
-    .filter((key) => header.includes(key))
-    .map((key) => [key, header.indexOf(key)]);
   const numeric =
     /^(Latitude|Longitude|PCCount|StoreCount|SalesYear|Year|CM_\d+|YTD Groth|LY_M\d+|CY_\d+|YTDGrowth|WSContri|RetailContri)$/;
   const values = rows
     .map((cells, index) => ({
       line: origin.r + index + 2,
       data: Object.fromEntries(
-        mapped.map(([key, col]) => {
-          const cell =
-            sheet[
-              XLSX.utils.encode_cell({
+        Array.from(columnIndexes, ([key, indexes]) => {
+          const values = indexes
+            .map((col) => {
+              const cell = sheet[XLSX.utils.encode_cell({
                 r: origin.r + index + 1,
                 c: origin.c + col,
-              })
-            ];
-          let value = cells[col] ?? "";
-          if (
-            cell?.v instanceof Date &&
-            [...storeDates, "Visidate", "PMdate"].includes(key)
-          )
-            value = cell.v.toISOString().slice(0, 10);
-          if (cell?.t === "n" && numeric.test(key)) value = cell.v;
-          if (cell?.t === "n" && key === "SalesID")
-            value = Number.isSafeInteger(cell.v) && cell.v < 1e15 ? cell.v : "";
-          return [key, String(value).trim()];
+              })];
+              let value = cells[col] ?? "";
+              if (cell?.v instanceof Date && [...storeDates, "Visidate", "PMdate"].includes(key))
+                value = cell.v.toISOString().slice(0, 10);
+              if (cell?.t === "n" && numeric.test(key)) value = cell.v;
+              if (cell?.t === "n" && key === "SalesID")
+                value = Number.isSafeInteger(cell.v) && cell.v < 1e15 ? cell.v : "";
+              return String(value).trim();
+            })
+            .filter(Boolean);
+          if (new Set(values).size > 1)
+            throw problem(`Excel row ${origin.r + index + 2} has conflicting values for ${key}.`);
+          return [key, values[0] ?? ""];
         }),
       ),
     }))
