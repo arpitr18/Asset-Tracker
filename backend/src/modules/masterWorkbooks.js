@@ -76,7 +76,7 @@ export const extraColumns = {
     "Visidate",
     "PMdate",
     "RecordType",
-    "OutletUID",
+    "OutletCode",
   ],
 };
 export const keys = {
@@ -170,6 +170,41 @@ export async function validateExtras(rows, kind) {
       for (const key of ["Visidate", "PMdate"])
         if (r[key] && !validDate(r[key])) fail(key + " must use YYYY-MM-DD.");
     }
+  }
+  return errors;
+}
+
+// Resolve both current OutletCode workbooks and older OutletUID workbooks to
+// the canonical Outlet.outletUid foreign key before creating assignments.
+// Multiple assets may legitimately belong to the same outlet.
+export async function resolveAssetOutlets(rows) {
+  const keys = [...new Set(rows.flatMap(({ data }) => [data.OutletCode, data.OutletUID]).filter(Boolean))];
+  if (!keys.length) return [];
+  const outlets = await db.$queryRaw`SELECT "outletUid","outletCodeRd","sourceFields"->>'OutletCode' AS code
+    FROM "Outlet" WHERE "outletUid"=ANY(${keys}::text[])
+      OR "outletCodeRd"=ANY(${keys}::text[]) OR ("sourceFields"->>'OutletCode')=ANY(${keys}::text[])`;
+  const byKey = new Map();
+  for (const outlet of outlets) {
+    for (const key of [outlet.outletUid, outlet.outletCodeRd, outlet.code].filter(Boolean)) {
+      if (!byKey.has(key)) byKey.set(key, new Set());
+      byKey.get(key).add(outlet.outletUid);
+    }
+  }
+  const errors = [];
+  for (const { line, data } of rows) {
+    const key = data.OutletCode || data.OutletUID;
+    if (!key) continue;
+    const matches = byKey.get(key) ?? new Set();
+    if (matches.size !== 1) {
+      errors.push({
+        row: line,
+        message: matches.size > 1
+          ? "OutletCode matches multiple stores. Use a unique OutletCode."
+          : "OutletCode was not found. Import Store Master first.",
+      });
+      continue;
+    }
+    data.OutletUID = matches.values().next().value;
   }
   return errors;
 }
@@ -314,8 +349,10 @@ export function exportExtra(kind, pagination) {
   if (kind === "assets")
     return db.$queryRaw`SELECT a."assetCode" AS "AssetCode",a.model AS "Visicooler",a.make AS "VisiMake",a."qrCode" AS "QRcode",
     a."modelVerified" AS "Visi Model Verified",a."visiDate"::date::text AS "Visidate",a."pmDate"::date::text AS "PMdate",
-    a."recordType" AS "RecordType",(SELECT x."outletUid" FROM "AssetAssignment" x WHERE x."assetCode"=a."assetCode" AND x."endedAt" IS NULL
-      ORDER BY x."assignedAt" DESC NULLS LAST,x.id LIMIT 1) AS "OutletUID" FROM "CoolerAsset" a ORDER BY a."assetCode" ${pagination}`;
+    a."recordType" AS "RecordType",(SELECT coalesce(o."sourceFields"->>'OutletCode',o."outletCodeRd",x."outletUid")
+      FROM "AssetAssignment" x JOIN "Outlet" o ON o."outletUid"=x."outletUid"
+      WHERE x."assetCode"=a."assetCode" AND x."endedAt" IS NULL
+      ORDER BY x."assignedAt" DESC NULLS LAST,x.id LIMIT 1) AS "OutletCode" FROM "CoolerAsset" a ORDER BY a."assetCode" ${pagination}`;
   if (kind === "rd-sales") {
     const columns = salesFields.map((field) =>
       Prisma.raw('"' + field + '"::text AS "' + field + '"'),

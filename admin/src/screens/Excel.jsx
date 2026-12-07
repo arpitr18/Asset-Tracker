@@ -38,6 +38,7 @@ export function WorkbookActions({kind,onApplied}){
     <button className="ghost" onClick={()=>download('template')}>Download template</button>{kind!=='users'&&<button className="button" onClick={()=>download('export')}>Download Excel</button>}</div>}>
     <Notice error={error} success={success}/>
     {kind==='store-sales'&&<p className="muted">Use OutletCode from Store Master and the current-period calendar year. Older workbooks with OutletUID are also supported. CM_1 is January; percent-formatted YTD Groth is accepted.</p>}
+    {kind==='assets'&&<p className="muted">Use OutletCode to link an asset to a store. Older workbooks with OutletUID are also supported.</p>}
     <div className="upload"><Icon name="imports" size={28}/><strong>Upload Excel workbook</strong><small>{kind==='users'?'.xlsx · up to 100 users':'.xlsx'}</small>
       <label className="ghost file-button">Choose file <input aria-label={'Upload '+kind+' workbook'} type="file" accept=".xlsx" disabled={busy} onChange={e=>{setFile(e.target.files[0]||null);setPreview(null);setError('');e.target.value='';}}/></label>
       {file&&<span>{file.name}</span>}

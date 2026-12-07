@@ -21,6 +21,7 @@ import {
   exportExtra,
   keys,
   normalizeHeader,
+  resolveAssetOutlets,
   saveExtra,
 } from "./masterWorkbooks.js";
 // import {validateExtras} from './masterWorkbooks.js';
@@ -93,6 +94,8 @@ function read(file, kind) {
   const supported = new Set(
     kind === "store-sales"
       ? [...columns[kind], "OutletUID"]
+      : kind === "assets"
+        ? [...columns[kind], "OutletUID"]
       : columns[kind],
   );
   header.forEach((key, index) => {
@@ -370,6 +373,8 @@ export function registerExcel(router, wrap, audit) {
       const errors =
         kind === "stores" || kind === "store-sales"
           ? await resolveStores(rows, kind, { identityOnly: true })
+          : kind === "assets"
+            ? await resolveAssetOutlets(rows)
           : [];
       const sample = rows
         .slice(0, 10)
