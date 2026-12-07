@@ -90,7 +90,11 @@ function read(file, kind) {
       ? storeHeader(normalized)
       : normalized;
   const columnIndexes = new Map();
-  const supported = new Set(columns[kind]);
+  const supported = new Set(
+    kind === "store-sales"
+      ? [...columns[kind], "OutletUID"]
+      : columns[kind],
+  );
   header.forEach((key, index) => {
     if (!supported.has(key)) return;
     if (!columnIndexes.has(key)) columnIndexes.set(key, []);
@@ -102,13 +106,17 @@ function read(file, kind) {
       : kind === "stores"
         ? ["OutletName", "BranchName", "RegionName", "ASMArea", "SOTerritory"]
         : kind === "store-sales"
-          ? ["OutletUID", "Year"]
+          ? ["OutletCode", "Year"]
           : kind === "rd-sales"
             ? ["SalesID", "RDCode"]
             : keys[kind]
               ? [keys[kind]]
               : ["ID", "Question", "Type"];
-  const missing = mandatory.filter((key) => !columnIndexes.has(key));
+  const missing = mandatory.filter((key) =>
+    key === "OutletCode" && kind === "store-sales"
+      ? !columnIndexes.has("OutletCode") && !columnIndexes.has("OutletUID")
+      : !columnIndexes.has(key),
+  );
   if (missing.length)
     throw problem(
       "Missing required columns: " + missing.join(", "),
@@ -133,6 +141,8 @@ function read(file, kind) {
               if (cell?.t === "n" && numeric.test(key)) value = cell.v;
               if (cell?.t === "n" && key === "SalesID")
                 value = Number.isSafeInteger(cell.v) && cell.v < 1e15 ? cell.v : "";
+              if (kind === "store-sales" && key === "YTD Groth")
+                value = String(value).trim().replace(/\s*%$/, "");
               return String(value).trim();
             })
             .filter(Boolean);
@@ -358,7 +368,7 @@ export function registerExcel(router, wrap, audit) {
       }
       // const errors=await validate(rows,kind);
       const errors =
-        kind === "stores"
+        kind === "stores" || kind === "store-sales"
           ? await resolveStores(rows, kind, { identityOnly: true })
           : [];
       const sample = rows

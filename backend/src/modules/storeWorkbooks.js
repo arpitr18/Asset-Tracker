@@ -48,7 +48,10 @@ export const storeDates = [
 export const ly = Array.from({ length: 12 }, (_, i) => "LY_M" + (i + 1));
 export const cm = Array.from({ length: 12 }, (_, i) => "CM_" + (i + 1));
 export const growth = "YTD Groth";
-export const storeSalesFields = ["OutletUID", "Year", ...ly, ...cm, growth];
+// Store Sales workbooks identify outlets by the business-facing OutletCode.
+// OutletUID remains accepted during import for older workbooks, but is not
+// included in the new template/export.
+export const storeSalesFields = ["OutletCode", "Year", ...ly, ...cm, growth];
 
 const aliases = {
   Soterritory: "SOTerritory",
@@ -71,12 +74,16 @@ const validDate = (value) => {
 
 export async function resolveStores(rows, kind, { identityOnly = false } = {}) {
   const uids = [
-    ...new Set(rows.map(({ data: r }) => r.OutletUID).filter(Boolean)),
+    ...new Set(
+      rows
+        .flatMap(({ data: r }) => [r.OutletUID, r.OutletCode])
+        .filter(Boolean),
+    ),
   ];
   const codes = [
     ...new Set(
       rows
-        .flatMap(({ data: r }) => [r.OutletCode, r.OutletCodeRD])
+        .flatMap(({ data: r }) => [r.OutletUID, r.OutletCode, r.OutletCodeRD])
         .filter(Boolean),
     ),
   ];
@@ -98,8 +105,22 @@ export async function resolveStores(rows, kind, { identityOnly = false } = {}) {
   for (const { line, data: r } of rows) {
     const error = (message) => errors.push({ row: line, message });
     if (kind === "store-sales") {
-      if (!r.OutletUID || !byUid.has(r.OutletUID))
-        error("OutletUID does not exist. Import Store Master first.");
+      const outletKey = r.OutletCode || r.OutletUID;
+      const matches = byUid.has(outletKey)
+        ? new Set([outletKey])
+        : byCode.get(outletKey) ?? new Set();
+      if (matches.size !== 1) {
+        error(
+          matches.size > 1
+            ? "OutletCode matches multiple stores. Use a unique OutletCode."
+            : "OutletCode was not found. Import Store Master first.",
+        );
+      } else {
+        // Persist the canonical OutletUID foreign key even when the workbook
+        // was keyed by OutletCode (or an older OutletUID column containing a code).
+        r.OutletUID = matches.values().next().value;
+      }
+      if (identityOnly) continue;
       if (!validYear(r.Year))
         error("Year is required and must be a four-digit calendar year.");
       const key = JSON.stringify([r.OutletUID, r.Year]);
@@ -254,10 +275,12 @@ export async function saveStoreSales(tx, r) {
 
 export async function storeSalesExport(pagination) {
   const rows =
-    await db.$queryRaw`SELECT "outletUid" AS "OutletUID",year AS "Year",ly::text[] AS ly,cm::text[] AS cm,
-    growth::text AS growth FROM "StoreSalesReport" ORDER BY "outletUid",year DESC ${pagination}`;
+    await db.$queryRaw`SELECT coalesce(o."sourceFields"->>'OutletCode',o."outletCodeRd",r."outletUid") AS "OutletCode",
+    r.year AS "Year",r.ly::text[] AS ly,r.cm::text[] AS cm,r.growth::text AS growth
+    FROM "StoreSalesReport" r JOIN "Outlet" o ON o."outletUid"=r."outletUid"
+    ORDER BY "OutletCode",r.year DESC ${pagination}`;
   return rows.map((row) => ({
-    OutletUID: row.OutletUID,
+    OutletCode: row.OutletCode,
     Year: row.Year,
     ...Object.fromEntries(ly.map((key, index) => [key, row.ly[index]])),
     ...Object.fromEntries(cm.map((key, index) => [key, row.cm[index]])),
