@@ -1,5 +1,6 @@
 import { db } from "../db.js";
 import { Prisma } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 
 export const storeMasterFields = [
   "Year",
@@ -146,6 +147,100 @@ export async function resolveStores(rows, kind, { identityOnly = false } = {}) {
   }
   return errors;
 }
+export async function saveStores(tx, rows) {
+  const entries = rows.map(({ data, line }) => {
+    const latitude = data.Latitude ? Number(data.Latitude) : null;
+    const longitude = data.Longitude ? Number(data.Longitude) : null;
+    if (!Number.isFinite(latitude ?? 0) || !Number.isFinite(longitude ?? 0))
+      throw Object.assign(new Error(`Excel row ${line}: Latitude and Longitude must be numbers.`), { status: 422 });
+    return {
+      outletUid: data.OutletUID,
+      outletName: data.OutletName,
+      outletCodeRd: data.OutletCodeRD || null,
+      branchName: data.BranchName,
+      regionName: data.RegionName,
+      asmArea: data.ASMArea,
+      soTerritory: data.SOTerritory,
+      rdCode: data.RdCode || null,
+      state: data.State || null,
+      beatName: data.BeatName || null,
+      latitude,
+      longitude,
+      recordType: data.RecordType || "",
+      sourceFields: Object.fromEntries(
+        [...storeMasterFields, "OutletPhone"]
+          .filter((key) => Object.hasOwn(data, key))
+          .map((key) => [key, data[key] || null]),
+      ),
+    };
+  });
+  const rdCodes = [...new Set(entries.map(({ rdCode }) => rdCode).filter(Boolean))];
+  if (rdCodes.length) {
+    const distributors = await tx.distributor.findMany({
+      where: { rdCode: { in: rdCodes } }, select: { rdCode: true },
+    });
+    const known = new Set(distributors.map(({ rdCode }) => rdCode));
+    const missing = entries.findIndex(({ rdCode }) => rdCode && !known.has(rdCode));
+    if (missing !== -1)
+      throw Object.assign(new Error(`Excel row ${rows[missing].line}: RdCode was not found. Import RD Master first or leave RdCode blank.`), { status: 422 });
+  }
+
+  const hierarchies = new Map();
+  for (const { branchName, regionName, asmArea, soTerritory } of entries) {
+    const hierarchy = { branchName, regionName, asmArea, soTerritory };
+    hierarchies.set(JSON.stringify(hierarchy), hierarchy);
+  }
+  await tx.territory.createMany({
+    data: [...hierarchies.values()].map((hierarchy) => ({ id: randomUUID(), ...hierarchy })),
+    skipDuplicates: true,
+  });
+
+  // The workbook has one header, so presence flags apply to every row.
+  const header = rows[0].data;
+  const hasCoordinates = Object.hasOwn(header, "Latitude");
+  const batches = [];
+  const occurrences = new Map();
+  for (const entry of entries) {
+    const index = occurrences.get(entry.outletUid) ?? 0;
+    (batches[index] ??= []).push(entry);
+    occurrences.set(entry.outletUid, index + 1);
+  }
+  for (const batch of batches) {
+    await tx.$executeRaw`
+      WITH incoming AS (
+        SELECT * FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS r(
+          "outletUid" text, "outletName" text, "outletCodeRd" text,
+          "branchName" text, "regionName" text, "asmArea" text, "soTerritory" text,
+          "rdCode" text, state text, "beatName" text, latitude double precision,
+          longitude double precision, "recordType" text, "sourceFields" jsonb
+        )
+      )
+      INSERT INTO "Outlet" AS o (
+        "outletUid", "outletName", "outletCodeRd", "territoryId", "rdCode", state,
+        "beatName", latitude, longitude, "recordType", "sourceFields"
+      )
+      SELECT r."outletUid", r."outletName", r."outletCodeRd", t.id, r."rdCode",
+        r.state, r."beatName", r.latitude, r.longitude,
+        coalesce(nullif(r."recordType", ''), 'Imported'), r."sourceFields"
+      FROM incoming r JOIN "Territory" t USING ("branchName", "regionName", "asmArea", "soTerritory")
+      ORDER BY r."outletUid"
+      ON CONFLICT ("outletUid") DO UPDATE SET
+        "outletName" = excluded."outletName",
+        "territoryId" = excluded."territoryId",
+        "outletCodeRd" = CASE WHEN ${Object.hasOwn(header, "OutletCodeRD")} THEN excluded."outletCodeRd" ELSE o."outletCodeRd" END,
+        "rdCode" = CASE WHEN ${Object.hasOwn(header, "RdCode")} THEN excluded."rdCode" ELSE o."rdCode" END,
+        state = CASE WHEN ${Object.hasOwn(header, "State")} THEN excluded.state ELSE o.state END,
+        "beatName" = CASE WHEN ${Object.hasOwn(header, "BeatName")} THEN excluded."beatName" ELSE o."beatName" END,
+        latitude = CASE WHEN ${hasCoordinates} THEN excluded.latitude ELSE o.latitude END,
+        longitude = CASE WHEN ${hasCoordinates} THEN excluded.longitude ELSE o.longitude END,
+        "locationVerified" = CASE WHEN ${hasCoordinates} AND
+          (o.latitude IS DISTINCT FROM excluded.latitude OR o.longitude IS DISTINCT FROM excluded.longitude)
+          THEN NULL ELSE o."locationVerified" END,
+        "recordType" = coalesce((SELECT nullif(r."recordType", '') FROM incoming r WHERE r."outletUid" = excluded."outletUid"), o."recordType"),
+        "sourceFields" = o."sourceFields" || excluded."sourceFields"`;
+  }
+}
+
 export async function saveStoreSales(tx, r) {
   const values = (fields) =>
     Prisma.sql`ARRAY[${Prisma.join(fields.map((key) => Prisma.sql`${r[key] || null}::numeric`))}]`;

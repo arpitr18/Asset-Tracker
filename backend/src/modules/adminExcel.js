@@ -5,6 +5,7 @@ import {
   storeHeader,
   resolveStores,
   saveStoreSales,
+  saveStores,
   storeSalesExport,
 } from "./storeWorkbooks.js";
 import { randomUUID } from "node:crypto";
@@ -198,59 +199,6 @@ function userInput(row) {
   };
 }
 
-async function saveStore(tx, r, territories) {
-  const hierarchy = {
-    branchName: r.BranchName,
-    regionName: r.RegionName,
-    asmArea: r.ASMArea,
-    soTerritory: r.SOTerritory,
-  };
-  const key = JSON.stringify(hierarchy);
-  if (!territories.has(key)) {
-    const territory = await tx.territory.upsert({
-      where: { branchName_regionName_asmArea_soTerritory: hierarchy },
-      create: hierarchy,
-      update: {},
-      select: { id: true },
-    });
-    territories.set(key, territory.id);
-  }
-  const current = await tx.outlet.findUnique({
-    where: { outletUid: r.OutletUID },
-    select: { sourceFields: true, latitude: true, longitude: true },
-  });
-  const latitude = r.Latitude ? Number(r.Latitude) : null,
-    longitude = r.Longitude ? Number(r.Longitude) : null;
-  const coordinatesChanged =
-    Object.hasOwn(r, "Latitude") &&
-    (latitude !== current?.latitude || longitude !== current?.longitude);
-  const data = {
-    outletName: r.OutletName,
-    ...(Object.hasOwn(r, "OutletCodeRD") && {
-      outletCodeRd: r.OutletCodeRD || null,
-    }),
-    territoryId: territories.get(key),
-    ...(Object.hasOwn(r, "RdCode") && { rdCode: r.RdCode || null }),
-    ...(Object.hasOwn(r, "State") && { state: r.State || null }),
-    ...(Object.hasOwn(r, "BeatName") && { beatName: r.BeatName || null }),
-    ...(Object.hasOwn(r, "Latitude") && { latitude, longitude }),
-    ...(coordinatesChanged && { locationVerified: null }),
-    sourceFields: {
-      ...current?.sourceFields,
-      ...Object.fromEntries(
-        [...storeMasterFields, "OutletPhone"]
-          .filter((key) => Object.hasOwn(r, key))
-          .map((key) => [key, r[key] || null]),
-      ),
-    },
-    ...(r.RecordType && { recordType: r.RecordType }),
-  };
-  await tx.outlet.upsert({
-    where: { outletUid: r.OutletUID },
-    create: { outletUid: r.OutletUID, recordType: "Imported", ...data },
-    update: data,
-  });
-}
 async function exportRows(kind, page = null) {
   const pagination = page
     ? Prisma.sql`LIMIT 11 OFFSET ${(page - 1) * 10}`
@@ -445,13 +393,12 @@ export function registerExcel(router, wrap, audit) {
       let count = rows.length;
       await db.$transaction(
         async (tx) => {
-          const territories = new Map();
           if (kind === "users")
             await tx.employee.createMany({ data: newUsers });
+          else if (kind === "stores") await saveStores(tx, rows);
           else
             for (const { data, line } of rows) {
-              if (kind === "stores") await saveStore(tx, data, territories);
-              else if (kind === "store-sales") await saveStoreSales(tx, data);
+              if (kind === "store-sales") await saveStoreSales(tx, data);
               else {
                 try {
                   const result = await saveExtra(tx, kind, data);
