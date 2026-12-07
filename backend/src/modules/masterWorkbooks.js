@@ -345,6 +345,138 @@ export async function saveExtra(tx, kind, r) {
   }
   return { ignoredDates };
 }
+
+export async function saveAssets(tx, rows) {
+  const mapping = {
+    Visicooler: "model",
+    VisiMake: "make",
+    QRcode: "qrCode",
+    "Visi Model Verified": "modelVerified",
+    Visidate: "visiDate",
+    PMdate: "pmDate",
+  };
+  const prepared = [];
+  const warnings = { skippedRows: 0, skippedOutletLinks: 0, ignoredDates: 0 };
+  for (const { data } of rows) {
+    if (!data.AssetCode) {
+      warnings.skippedRows++;
+      continue;
+    }
+    const values = {};
+    for (const [source, target] of Object.entries(mapping)) {
+      if (!(source in data)) continue;
+      const value = data[source] || null;
+      if (!value || !["Visidate", "PMdate"].includes(source)) {
+        values[target] = value;
+        continue;
+      }
+      const iso = value.replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, "$3-$2-$1");
+      if (!validDate(iso)) {
+        warnings.ignoredDates++;
+        continue;
+      }
+      values[target] = new Date(iso);
+    }
+    if (data.RecordType) values.recordType = data.RecordType;
+    prepared.push({
+      assetCode: data.AssetCode,
+      outletUid: data.OutletUID || null,
+      values,
+    });
+  }
+
+  // Group by provided fields so omitted workbook columns remain untouched on
+  // existing assets, while blank cells keep the existing import semantics.
+  const groups = new Map();
+  for (const row of prepared) {
+    const fields = Object.keys(row.values).sort();
+    const signature = fields.join("|");
+    if (!groups.has(signature)) groups.set(signature, { fields, rows: new Map() });
+    // Match the row-by-row upsert behavior: the last duplicate AssetCode wins
+    // for asset details, without producing a multi-conflict SQL statement.
+    groups.get(signature).rows.set(row.assetCode, row);
+  }
+  for (const { fields, rows: grouped } of groups.values()) {
+    const dbColumns = [
+      "assetCode",
+      "recordType",
+      "sourceFields",
+      ...fields.filter((field) => field !== "recordType"),
+    ];
+    const updates = fields.map(
+      (field) => Prisma.raw(`"${field}"=EXCLUDED."${field}"`),
+    );
+    const records = [...grouped.values()];
+    for (let start = 0; start < records.length; start += 250) {
+      const tuples = records.slice(start, start + 250).map((row) => {
+        const values = [
+          Prisma.sql`${row.assetCode}`,
+          Prisma.sql`${row.values.recordType || "Imported"}`,
+          Prisma.sql`'{}'::jsonb`,
+          ...fields
+            .filter((field) => field !== "recordType")
+            .map((field) =>
+              field === "visiDate" || field === "pmDate"
+                ? Prisma.sql`${row.values[field] ?? null}::timestamp(3)`
+                : Prisma.sql`${row.values[field] ?? null}`,
+            ),
+        ];
+        return Prisma.sql`(${Prisma.join(values)})`;
+      });
+      await tx.$executeRaw`INSERT INTO "CoolerAsset" (${Prisma.join(
+        dbColumns.map((field) => Prisma.raw(`"${field}"`)),
+      )}) VALUES ${Prisma.join(tuples)} ON CONFLICT ("assetCode") ${
+        updates.length
+          ? Prisma.sql`DO UPDATE SET ${Prisma.join(updates)}`
+          : Prisma.sql`DO NOTHING`
+      }`;
+    }
+  }
+
+  const assignmentRows = prepared.filter((row) => row.outletUid);
+  if (!assignmentRows.length) return warnings;
+  const assetCodes = [...new Set(assignmentRows.map((row) => row.assetCode))];
+  const active = await tx.assetAssignment.findMany({
+    where: { assetCode: { in: assetCodes }, endedAt: null },
+    select: { assetCode: true, outletUid: true },
+  });
+  const activeByCode = new Map();
+  for (const assignment of active) {
+    if (!activeByCode.has(assignment.assetCode))
+      activeByCode.set(assignment.assetCode, new Set());
+    activeByCode.get(assignment.assetCode).add(assignment.outletUid);
+  }
+  const pending = new Map();
+  for (const row of assignmentRows) {
+    const current = activeByCode.get(row.assetCode);
+    if (current?.size) {
+      if ([...current].some((outletUid) => outletUid !== row.outletUid))
+        warnings.skippedOutletLinks++;
+      continue;
+    }
+    const first = pending.get(row.assetCode);
+    if (first && first.outletUid !== row.outletUid) {
+      warnings.skippedOutletLinks++;
+      continue;
+    }
+    pending.set(row.assetCode, row);
+  }
+  const assignments = [...pending.values()];
+  for (let start = 0; start < assignments.length; start += 1000) {
+    await tx.assetAssignment.createMany({
+      data: assignments
+        .slice(start, start + 1000)
+        .map(({ assetCode, outletUid }) => ({
+          assetCode,
+          outletUid,
+          assignedAt: new Date(),
+        })),
+      skipDuplicates: true,
+    });
+  }
+  return warnings;
+}
+
 export function exportExtra(kind, pagination) {
   if (kind === "assets")
     return db.$queryRaw`SELECT a."assetCode" AS "AssetCode",a.model AS "Visicooler",a.make AS "VisiMake",a."qrCode" AS "QRcode",

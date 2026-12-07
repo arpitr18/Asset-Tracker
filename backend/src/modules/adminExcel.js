@@ -22,6 +22,7 @@ import {
   keys,
   normalizeHeader,
   resolveAssetOutlets,
+  saveAssets,
   saveExtra,
 } from "./masterWorkbooks.js";
 // import {validateExtras} from './masterWorkbooks.js';
@@ -409,6 +410,13 @@ export function registerExcel(router, wrap, audit) {
           if (kind === "users")
             await tx.employee.createMany({ data: newUsers });
           else if (kind === "stores") await saveStores(tx, rows);
+          else if (kind === "assets") {
+            const result = await saveAssets(tx, rows);
+            warnings.skippedRows += result.skippedRows;
+            warnings.skippedOutletLinks += result.skippedOutletLinks;
+            warnings.ignoredDates += result.ignoredDates;
+            count -= result.skippedRows;
+          }
           else
             for (const { data, line } of rows) {
               if (kind === "store-sales") await saveStoreSales(tx, data);
