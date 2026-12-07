@@ -190,10 +190,13 @@ export async function saveStores(tx, rows) {
     const hierarchy = { branchName, regionName, asmArea, soTerritory };
     hierarchies.set(JSON.stringify(hierarchy), hierarchy);
   }
-  await tx.territory.createMany({
-    data: [...hierarchies.values()].map((hierarchy) => ({ id: randomUUID(), ...hierarchy })),
-    skipDuplicates: true,
-  });
+  const territories = [...hierarchies.values()];
+  for (let offset = 0; offset < territories.length; offset += 1000) {
+    await tx.territory.createMany({
+      data: territories.slice(offset, offset + 1000).map((hierarchy) => ({ id: randomUUID(), ...hierarchy })),
+      skipDuplicates: true,
+    });
+  }
 
   // The workbook has one header, so presence flags apply to every row.
   const header = rows[0].data;

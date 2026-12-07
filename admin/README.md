@@ -29,7 +29,7 @@ New users start with the editable initial password `Demo@@1234`. Field Executive
 
 ## Excel workbooks
 
-Download the matching template or current dataset for Store Master, Asset Master, RD Master or RD Sales. Use the first sheet and preserve the headers. Keep identifiers and phone numbers formatted as text, especially long `SalesID` values. The upload accepts one .xlsx file with up to 1,000 rows and 3 MB. Validate it, check the reported rows and errors, and then apply. Records are upserted by outlet UID, asset code, RD code, or sales ID. Import RD Master before sales or stores that reference new RD codes. For Asset Master, an optional outlet UID assigns an unassigned asset. The import rejects reassignment to a different outlet.
+Download the matching template or current dataset for Store Master, Asset Master, RD Master or RD Sales. Use the first sheet and preserve the headers. Keep identifiers and phone numbers formatted as text, especially long `SalesID` values. Upload one .xlsx file, validate it, review the preview, and then apply. Records are upserted by outlet UID, asset code, RD code, or sales ID. Import RD Master before sales or stores that reference new RD codes. For Asset Master, an optional outlet UID assigns an unassigned asset.
 
 Each RD can have multiple sales rows. Use the optional `SalesYear` column for historical uploads. It defaults to the current year in India for a new sales ID. The mobile chart totals rows for a calendar month, preferring CY entries over overlapping LY entries. Use separate sales IDs for additive records and reuse a sales ID to correct a row.
 

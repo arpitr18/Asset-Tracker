@@ -59,7 +59,7 @@ const columns = {
 };
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 0 },
+  limits: { files: 1, fields: 0 },
 }).single("file");
 const problem = (message, status = 400) =>
   Object.assign(new Error(message), { status });
@@ -71,7 +71,6 @@ function read(file, kind) {
   try {
     workbook = XLSX.read(file.buffer, {
       type: "buffer",
-      sheetRows: 1002,
       cellDates: true,
     });
   } catch {
@@ -144,8 +143,7 @@ function read(file, kind) {
       ),
     }))
     .filter((row) => Object.values(row.data).some(Boolean));
-  if (!values.length || rows.length > 1000)
-    throw problem("A workbook must contain 1–1,000 data rows.");
+  if (!values.length) throw problem("A workbook must contain data rows.");
   return values;
 }
 

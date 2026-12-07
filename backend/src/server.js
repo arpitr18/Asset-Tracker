@@ -77,7 +77,7 @@ app.use((err, req, res, _next) => {
       .status(400)
       .json({ error: "Invalid request", issues: err.issues });
   if(err.code==='P2002')return res.status(409).json({error:'A record with that identifier or email already exists.'});
-  if(err.name==='MulterError')return res.status(400).json({error:err.code==='LIMIT_FILE_SIZE'?'Workbook exceeds 3 MB.':'Upload one workbook at a time.'});
+  if(err.name==='MulterError')return res.status(400).json({error:'Upload one workbook at a time.'});
   if(err.status>=400&&err.status<500)return res.status(err.status).json({error:err.message});
   req.log.error({type:err.name,code:err.code},'Request failed');
   res.status(500).json({ error: "Internal server error" });
