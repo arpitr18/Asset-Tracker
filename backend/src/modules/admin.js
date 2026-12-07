@@ -4,6 +4,7 @@ import { db } from "../db.js";
 import { registerUsers } from "./adminUsers.js";
 import { registerCampaigns } from "./surveyCampaigns.js";
 import { registerExcel } from "./adminExcel.js";
+import { registerSharedFiles } from "./sharedFiles.js";
 import { runtimeSettings, settingsSchema } from "./runtime.js";
 import { z } from "zod";
 
@@ -32,6 +33,7 @@ const audit = (tx, req, action, entity, entityId, summary) =>
 registerUsers(admin, wrap, audit);
 registerCampaigns(admin, wrap, audit);
 registerExcel(admin, wrap, audit);
+registerSharedFiles(admin, wrap, audit);
 
 admin.get(
   "/assets",

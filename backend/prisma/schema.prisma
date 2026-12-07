@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Employee {
+  sharedFiles SharedFile[]
   id             String        @id @default(uuid()) @db.Uuid
   email          String        @unique
   name           String
@@ -25,6 +26,18 @@ model Employee {
   territory      Territory?    @relation(fields: [territoryId], references: [id])
   surveys        Survey[]
   visits         Visit[]
+}
+
+model SharedFile {
+  id         String    @id @db.Uuid
+  name       String
+  size       Int
+  content    Bytes
+  uploadedBy String?   @db.Uuid
+  uploader   Employee? @relation(fields: [uploadedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
 }
 
 model Territory {

@@ -10,6 +10,7 @@ import {Users} from './screens/Users.jsx';
 import {AssetMaster} from './screens/AssetMaster.jsx';
 import {SurveyBuilder} from './screens/SurveyBuilder.jsx';
 import {Excel} from './screens/Excel.jsx';
+import {SharedFiles} from './screens/SharedFiles.jsx';
 import {Settings,Audit} from './screens/Settings.jsx';
 
 export default function App(){
@@ -59,6 +60,7 @@ export default function App(){
       <Route path="/users" element={<Users initialSearch={search} dateFormat={dateFormat} currentId={user.id}/>}/>
       <Route path="/surveys" element={<SurveyBuilder dateFormat={dateFormat}/>}/>
       <Route path="/assets" element={<AssetMaster/>}/>
+      <Route path="/files" element={<SharedFiles dateFormat={dateFormat}/>}/>
       {['stores','stockists','imports'].map(path=><Route key={path} path={'/'+path}
         element={<Excel key={path} kind={path==='imports'?null:path} dateFormat={dateFormat}/>}/>)}
       <Route path="/audit" element={<Audit dateFormat={dateFormat}/>}/>

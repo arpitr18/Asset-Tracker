@@ -4,7 +4,7 @@ import {Icon,Badge} from './Ui.jsx';
 export const sections=[
   ['dashboard','Dashboard'],['users','User Management'],['stores','Store Master'],
   ['surveys','Survey Builder'],['assets','Asset Master'],['stockists','Distributor / Locate RD'],['imports','Excel Imports'],
-  ['audit','Audit Activity'],['settings','Settings'],
+  ['files','Shared Files'],['audit','Audit Activity'],['settings','Settings'],
 ];
 export function Brand(){return <div className="brand"><strong>Mondelēz</strong><small>International</small><em>Cadbury</em><span>Visi Cooler<br/>Store Tracker</span><b>Super Admin Panel</b></div>;}
 export function Layout({screen,user,logout,onSearch,children}){

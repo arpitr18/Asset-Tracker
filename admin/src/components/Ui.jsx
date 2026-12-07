@@ -8,6 +8,7 @@ const paths={
   surveys:'M8 5H5v16h14V5h-3M8 3h8v5H8zM8 12h8m-8 4h8',
   stockists:'M12 22s7-6 7-13A7 7 0 0 0 5 9c0 7 7 13 7 13Zm0-10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   imports:'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
+  files:'M3 7h7l2 2h9v11H3zM3 7V4h7l2 2h9v3',
   settings:'M4 7h16M4 17h16M8 4v6m8 4v6',
   assets:'m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4m-9 4v10',
   audit:'M6 3h12v18H6zM9 8h6m-6 4h6m-6 4h4',
