@@ -54,7 +54,7 @@ fieldSurveys.get('/field-surveys/stores',wrap(async(req,res)=>{
     SELECT "outletUid","outletCodeRd","outletName",latitude,longitude FROM "Outlet"
     WHERE (${scope}::uuid IS NULL OR "territoryId"=${scope}::uuid)
     AND (${after}::text IS NULL OR "outletUid">${after}) AND
-    (strpos(lower("outletUid"),lower(${q}))>0 OR strpos(lower("outletCodeRd"),lower(${q}))>0 OR
+    (strpos(lower("outletName"),lower(${q}))>0 OR strpos(lower("outletUid"),lower(${q}))>0 OR strpos(lower("outletCodeRd"),lower(${q}))>0 OR
       strpos(lower("sourceFields"->>'OutletCode'),lower(${q}))>0 OR
       (length(${digits})>=3 AND EXISTS(SELECT 1 FROM jsonb_each_text("sourceFields") AS field(key,value)
       WHERE key=ANY(${phoneSql}::text[]) AND strpos(regexp_replace(value,'[^0-9]','','g'),${digits})>0)))

@@ -47,9 +47,11 @@ export function FieldSurveyScreen(){
   const client=useQueryClient();
   const {dateFormat,surveyRadiusMeters}=useRuntime();
   const [gps,setGps]=useState(null),[locating,setLocating]=useState(false);
-  const [store,setStore]=useState(null),[search,setSearch]=useState(''),[warning,setWarning]=useState(null),[confirmed,setConfirmed]=useState(false);
+  const [store,setStore]=useState(null),[search,setSearch]=useState(''),[searchQuery,setSearchQuery]=useState(''),[warning,setWarning]=useState(null),[confirmed,setConfirmed]=useState(false);
   const [storePhoto,setStorePhoto]=useState(null),[assetPhoto,setAssetPhoto]=useState(null),[preview,setPreview]=useState(null);
   const [evidence,setEvidence]=useState({});
+  const defaults=useQuery({queryKey:['field-default-questions'],staleTime:30000,
+    queryFn:({signal})=>request(base+'/questions',{signal})});
   const form=useQuery({queryKey:['field-form',store?.outletUid],enabled:!!store,staleTime:0,refetchInterval:15000,
     queryFn:({signal})=>request(base+'/form?'+new URLSearchParams({store:store.outletUid}),{signal})});
   const [answers,setAnswers]=useState({}),[validation,setValidation]=useState(null),[tag,setTag]=useState(false);
@@ -59,6 +61,10 @@ export function FieldSurveyScreen(){
   const loadedForm=useRef(null);
   const [formNotice,setFormNotice]=useState('');
   useEffect(()=>{
+    const timer=setTimeout(()=>setSearchQuery(search.trim()),280);
+    return ()=>clearTimeout(timer);
+  },[search]);
+  useEffect(()=>{
     if(!form.data||!store)return;
     const previous=loadedForm.current;
     loadedForm.current={store:store.outletUid,id:form.data.id};
@@ -67,8 +73,8 @@ export function FieldSurveyScreen(){
       setFormNotice('The published questionnaire changed. Review the new questions below.');
     }
   },[form.data,store]);
-  const lookup=useInfiniteQuery({queryKey:['field-stores',search.trim()],enabled:!store&&search.trim().length>=2,initialPageParam:null,
-    queryFn:({signal,pageParam})=>request(base+'/stores?'+new URLSearchParams({q:search.trim(),...(pageParam&&{after:pageParam})}),{signal}),
+  const lookup=useInfiniteQuery({queryKey:['field-stores',searchQuery],enabled:!store&&searchQuery.length>=2,initialPageParam:null,
+    queryFn:({signal,pageParam})=>request(base+'/stores?'+new URLSearchParams({q:searchQuery,...(pageParam&&{after:pageParam})}),{signal}),
     getNextPageParam:rows=>rows.length===10?rows.at(-1).outletUid:undefined});
   const history=useInfiniteQuery({queryKey:['field-history'],enabled:historyOpen,initialPageParam:null,
     queryFn:({pageParam})=>request(base+'/history'+(pageParam?'?'+new URLSearchParams({before:pageParam.visitedAt,beforeId:pageParam.id}):'')),
@@ -77,7 +83,7 @@ export function FieldSurveyScreen(){
     loadedForm.current=null;setFormNotice('');
     setEvidence({});
     id.current=randomUUID();
-    setGps(null);setStore(null);setSearch('');setConfirmed(false);setWarning(null);
+    setGps(null);setStore(null);setSearch('');setSearchQuery('');setConfirmed(false);setWarning(null);
     setStorePhoto(null);setAssetPhoto(null);setPreview(null);
     setAnswers({});setTag(false);setValidation(null);
   }
@@ -125,7 +131,7 @@ export function FieldSurveyScreen(){
   function answer(key,value){setAnswers(previous=>({...previous,[key]:value}));}
   function clearStore(){
     loadedForm.current=null;setFormNotice('');
-    setStore(null);setSearch('');setConfirmed(false);setWarning(null);
+    setStore(null);setSearch('');setSearchQuery('');setConfirmed(false);setWarning(null);
     setValidation(null);setTag(false);setAssetPhoto(null);setAnswers({});setEvidence({});
   }
   async function downloadPhoto(){
@@ -155,9 +161,11 @@ export function FieldSurveyScreen(){
     }catch(error){Alert.alert('Scan failed',error.message);}
     finally{setChecking(false);}
   }
+  const questionnaireReady=!!(gps&&store&&form.isSuccess);
+  const questionSource=store?(form.data?.questions||defaults.data||[]):(defaults.data||[]);
   const visibleIds=new Set();
-  const questions=(form.data?.questions||[]).filter(q=>{
-    if(q.when&&(!visibleIds.has(q.when)||answers[q.when]!==true))return false;
+  const questions=questionSource.filter(q=>{
+    if(questionnaireReady&&q.when&&(!visibleIds.has(q.when)||answers[q.when]!==true))return false;
     visibleIds.add(q.id);return true;
   });
   const activeAsset=questions.find(q=>q.type==='asset');
@@ -182,7 +190,7 @@ export function FieldSurveyScreen(){
         <Button label="Clear" disabled={checking||save.isPending} onPress={clearStore}/></View>
         {meters!==null&&<Text style={styles.muted}>{Math.round(meters)} m from recorded location{confirmed?' · confirmed':''}</Text>}
         </>:
-        <><TextInput accessibilityLabel="Store ID or phone number" autoCapitalize="characters" maxLength={120} placeholder="Store ID or phone number" value={search} onChangeText={setSearch} style={s.input}/>
+        <><TextInput accessibilityLabel="Search by Name, ID or Phone Number" autoCapitalize="characters" maxLength={120} placeholder="Search by Name, ID or Phone Number" value={search} onChangeText={setSearch} style={s.input}/>
           {lookup.data?.pages.flat().map(row=><Pressable key={row.outletUid} onPress={()=>choose(row)} style={s.option}>
             <Text style={styles.heading}>{row.outletName}</Text><Text style={styles.muted}>{row.outletCodeRd||row.outletUid}</Text></Pressable>)}
           {lookup.isFetching&&<Text style={styles.muted}>Searching…</Text>}
@@ -192,9 +200,13 @@ export function FieldSurveyScreen(){
     </Panel>
     <Panel title={form.data?.title||"Questionnaire"} icon="clipboard-text-outline">
       {!!formNotice&&<Text style={styles.muted}>{formNotice}</Text>}
-      {!store&&<Text style={styles.muted}>Select a store to load its questionnaire.</Text>}
+      {!store&&<Text style={styles.muted}>Capture store GPS and select a store to enable the questions.</Text>}
+      {!!store&&!gps&&<Text style={styles.muted}>Capture store GPS to enable the questions.</Text>}
+      {!store&&defaults.isPending&&<Text style={styles.muted}>Loading required questions…</Text>}
+      {!store&&defaults.isError&&<Button label="Retry questions" onPress={()=>defaults.refetch()}/>}
       {store&&form.isPending&&<Text style={styles.muted}>Loading questions…</Text>}
       {form.isError&&<Button label="Retry questions" onPress={()=>form.refetch()}/>}
+      <View pointerEvents={questionnaireReady?'auto':'none'} style={!questionnaireReady&&s.questionsDisabled}>
       {questions.map(q=><View style={s.question} key={q.id}>
         <Text style={styles.heading}>{q.label}{q.required&&q.type!=='description'?' *':''}</Text>
         {!!q.description&&<Text style={styles.muted}>{q.description}</Text>}
@@ -219,6 +231,7 @@ export function FieldSurveyScreen(){
         <SurveyEvidence question={q} value={evidence[q.id]} onView={setPreview}
           onChange={(kind,value)=>setEvidence(old=>({...old,[q.id]:{...old[q.id],[kind]:value}}))}/>
       </View>)}
+      </View>
     </Panel>
     {save.isError&&<Text style={s.error}>{save.error.message}</Text>}
     <View style={s.actionRow}>
@@ -226,13 +239,13 @@ export function FieldSurveyScreen(){
       <Action label="View history" tone="secondary" onPress={()=>setHistoryOpen(true)}/>
     </View>
   </FormScrollView>
-  <Modal visible={!!warning} transparent animationType="fade" onRequestClose={()=>{setWarning(null);setStore(null);setSearch('');}}>
+  <Modal visible={!!warning} transparent animationType="fade" onRequestClose={()=>{setWarning(null);setStore(null);setSearch('');setSearchQuery('');}}>
     <View style={s.overlay}><View style={s.dialog}>
       <Text style={s.title}>Are you at the correct store?</Text>
       <Text style={styles.muted}>{warning?.meters==null?'This store does not have recorded coordinates.':`You are ${Math.round(warning.meters)} m away from ${warning.name}. The accepted distance is ${surveyRadiusMeters} m.`}</Text>
       <View style={s.actionRow}>
         <Action label="Yes, continue" tone="green" onPress={()=>{setConfirmed(true);setWarning(null);}}/>
-        <Action label="Choose another store" tone="red" onPress={()=>{setWarning(null);setStore(null);setSearch('');}}/>
+        <Action label="Choose another store" tone="red" onPress={()=>{setWarning(null);setStore(null);setSearch('');setSearchQuery('');}}/>
       </View>
     </View></View>
   </Modal>
@@ -265,7 +278,7 @@ export function FieldSurveyScreen(){
 const s=StyleSheet.create({
   page:{padding:16,gap:12},title:{fontSize:23,fontWeight:'800',color:C.deep},
   input:{height:46,borderWidth:1,borderColor:C.line,borderRadius:10,paddingHorizontal:12,color:C.deep},
-  question:{gap:8,borderTopWidth:1,borderColor:C.line,paddingTop:10},
+  question:{gap:8,borderTopWidth:1,borderColor:C.line,paddingTop:10},questionsDisabled:{opacity:.42},
   option:{padding:10,backgroundColor:C.pale,borderRadius:10},choice:{flexDirection:'row',gap:9,alignItems:'center',minHeight:36},
   mark:{color:C.mid,fontSize:23},status:{padding:9,borderRadius:8,fontWeight:'700'},error:{color:C.red},
   actionRow:{flexDirection:'row',alignItems:'stretch',gap:8,width:'100%'},
